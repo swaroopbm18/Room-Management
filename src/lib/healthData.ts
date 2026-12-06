@@ -1,5 +1,5 @@
 import { type Cell } from "./classTimetable";
-import { getSlots } from "./data";
+import { getSlots, getTimetableAll } from "./data";
 import { checkTimetable } from "./health";
 import { createClient } from "./supabase/server";
 import { addDays, todayIST } from "./time";
@@ -10,7 +10,7 @@ export async function loadHealth() {
   const supabase = await createClient();
   const [slots, ttRes, dirRes, peopleRes, dutyRes] = await Promise.all([
     getSlots(),
-    supabase.rpc("get_timetable_all", { p_date: tomorrow }),
+    getTimetableAll(supabase, tomorrow),
     supabase.from("faculty_directory").select("initials, title, full_name"),
     supabase.from("people").select("initials, title, full_name").not("initials", "is", null),
     supabase.from("faculty_duties").select("initials, weekday, slot_id, activity"),

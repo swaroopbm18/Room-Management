@@ -1,6 +1,6 @@
 import { affectedOn, byPriority, DayState, makeSectionsOf, planBulk, shortDay, suggest, type Affected, type Day, type Suggestion } from "@/lib/affected";
 import { semestersOf } from "@/lib/classTimetable";
-import { getHolidays, getRooms, getSlots, type FacultySlotStatus } from "@/lib/data";
+import { getHolidays, getRooms, getSlots, getTimetableAll, type FacultySlotStatus } from "@/lib/data";
 import { needsLab, type DayCell } from "@/lib/skillLab";
 import { createClient } from "@/lib/supabase/server";
 import { addDays, isClosedSunday, slotStarted } from "@/lib/time";
@@ -30,7 +30,7 @@ export async function loadDays(dates: string[]): Promise<{ days: Day[]; semester
         supabase.rpc("get_day_schedule", { p_date: date }),
         supabase.rpc("get_timetable", { p_date: date }),
         supabase.rpc("faculty_status", { p_date: date }),
-        i === 0 ? supabase.rpc("get_timetable_all", { p_date: date }) : Promise.resolve({ data: null }),
+        i === 0 ? getTimetableAll(supabase, date) : Promise.resolve({ data: null }),
       ]);
       if (sch.error) throw new Error(sch.error.message);
       if (i === 0 && all.data) {

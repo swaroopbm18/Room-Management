@@ -8,6 +8,12 @@ import { setMakeupSundays } from "./time";
 import type { PublicRequest, Room, ScheduleRow, Slot, UpcomingRow } from "./types";
 import type { TimetablePdf } from "./timetablePdfs";
 
+/**
+ * The most rows the database API returns for one call (Supabase's "Max rows" setting, 1000 by
+ * default). A longer answer is cut off at this many rows without any error.
+ */
+export const API_MAX_ROWS = 1000;
+
 // Rooms and slots are public and almost never change, so they are cached for an hour
 // instead of being fetched on every page.
 const publicClient = () => createPlainClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!, { auth: { persistSession: false } });
@@ -29,12 +35,46 @@ export const getAllRooms = unstable_cache(async (): Promise<Room[]> => {
 
 type Db = Awaited<ReturnType<typeof createClient>>;
 
+type Rows<T> = { data: T[] | null; error: { message: string } | null };
+
+/**
+ * Every row of a read, a page at a time: the API stops at API_MAX_ROWS rows without saying so.
+ * `page` must sort the rows the same way on every call, so that the pages don't overlap.
+ */
+export async function allPages<T>(page: (from: number, to: number) => PromiseLike<Rows<T>>): Promise<Rows<T>> {
+  const out: T[] = [];
+  for (let from = 0; ; from += API_MAX_ROWS) {
+    const { data, error } = await page(from, from + API_MAX_ROWS - 1);
+    if (error) return { data: null, error };
+    out.push(...(data ?? []));
+    if ((data ?? []).length < API_MAX_ROWS) return { data: out, error: null };
+  }
+}
+
+/**
+ * The whole week's timetable in force on a date (every room, weekday and slot). With `all`, the
+ * semesters switched off are included too (admins only). Close to a thousand cells for a full
+ * department, so it is read in pages.
+ */
+export function getTimetableAll<T>(supabase: Db, date: string, all = false): Promise<Rows<T>> {
+  return allPages<T>((from, to) =>
+    supabase
+      .rpc("get_timetable_all", all ? { p_date: date, p_all: true } : { p_date: date })
+      .order("weekday")
+      .order("slot_id")
+      .order("room_id")
+      .order("subject")
+      .range(from, to) as unknown as PromiseLike<Rows<T>>,
+  );
+}
+
 /**
  * The timetable for the admin editors and the backup: every class, the semesters switched off
  * included (admins only).
  */
-export async function getEditorTimetable<T>(supabase: Db, fn: "get_timetable" | "get_timetable_all", date: string): Promise<{ data: T[] | null; error: { message: string } | null }> {
-  return (await supabase.rpc(fn, { p_date: date, p_all: true })) as { data: T[] | null; error: { message: string } | null };
+export async function getEditorTimetable<T>(supabase: Db, fn: "get_timetable" | "get_timetable_all", date: string): Promise<Rows<T>> {
+  if (fn === "get_timetable_all") return getTimetableAll<T>(supabase, date, true);
+  return (await supabase.rpc(fn, { p_date: date, p_all: true })) as Rows<T>;
 }
 
 /**
@@ -43,7 +83,7 @@ export async function getEditorTimetable<T>(supabase: Db, fn: "get_timetable" | 
  * edits only take effect from the next day.
  */
 export const getClassSemesters = unstable_cache(async (date: string) => {
-  const { data, error } = await publicClient().rpc("get_timetable_all", { p_date: date });
+  const { data, error } = await getTimetableAll<Cell>(publicClient() as unknown as Db, date);
   if (error) throw new Error(error.message);
   return semestersOf([...new Set(((data ?? []) as Cell[]).filter((c) => !c.is_department).map((c) => c.subject))]).semesters;
 }, ["class-semesters"], { revalidate: 600, tags: ["public-data"] });
@@ -73,7 +113,16 @@ async function publicRpc<T>(fn: string, args: Record<string, unknown>): Promise<
 }
 
 const cachedDaySchedule = unstable_cache((date: string) => publicRpc<ScheduleRow[]>("get_day_schedule", { p_date: date }), ["public-day-schedule"], PUBLIC);
-const cachedUpcoming = unstable_cache((days: number) => publicRpc<UpcomingRow[]>("upcoming_bookings", { p_days: days }), ["public-upcoming"], PUBLIC);
+/** Upcoming bookings, in pages: a CIE week alone can fill most of the API's row limit. */
+const upcomingRows = (db: Db, days: number) =>
+  allPages<UpcomingRow>((from, to) =>
+    db.rpc("upcoming_bookings", { p_days: days }).order("date").order("slot_id").order("room_id").range(from, to) as unknown as PromiseLike<Rows<UpcomingRow>>,
+  );
+const cachedUpcoming = unstable_cache(async (days: number) => {
+  const { data, error } = await upcomingRows(publicClient() as unknown as Db, days);
+  if (error) throw new Error(error.message);
+  return data ?? [];
+}, ["public-upcoming"], PUBLIC);
 const cachedFacultyStatus = unstable_cache((date: string) => publicRpc<FacultySlotStatus[]>("faculty_status", { p_date: date }), ["public-faculty-status"], PUBLIC);
 
 export async function getDaySchedule(date: string): Promise<ScheduleRow[]> {
@@ -100,8 +149,8 @@ export async function getMySchedule(from: string, to: string): Promise<MyClass[]
 export async function getUpcomingBookings(days: number): Promise<UpcomingRow[] | null> {
   if (await signedOut()) return cachedUpcoming(days).catch(() => null);
   const supabase = await createClient();
-  const { data, error } = await supabase.rpc("upcoming_bookings", { p_days: days });
-  return error ? null : ((data ?? []) as UpcomingRow[]);
+  const { data, error } = await upcomingRows(supabase, days);
+  return error ? null : (data ?? []);
 }
 
 /**
@@ -135,15 +184,44 @@ export async function getFacultyStatus(date: string): Promise<FacultySlotStatus[
 /**
  * Several dates in one database call (migration 0045), each date's rows in the order of `dates`.
  * Null when one call a day is better: a single date, or a database without 0045 yet.
+ *
+ * A week of rooms or faculty is more than the API's row limit (20 rooms × 8 slots × 7 days is
+ * already 1,120 rows), and the rows past the limit were silently dropped: a room's week showed
+ * one day with only its first slots. So an answer that reaches the limit is read again in
+ * smaller groups of dates, each small enough to come back whole.
  */
 async function manyDates<T>(fn: string, dates: string[]): Promise<T[][] | null> {
   if (dates.length < 2) return null;
   const supabase = await createClient();
-  const { data, error } = await supabase.rpc(fn, { p_dates: dates });
-  if (error) return null;
-  const by = new Map<string, T[]>(dates.map((d) => [d, []]));
-  for (const r of (data ?? []) as (T & { on_date: string })[]) by.get(r.on_date)?.push(r);
+  const unique = [...new Set(dates)];
+  const read = async (group: string[]): Promise<(T & { on_date: string })[] | null> => {
+    const { data, error } = await supabase.rpc(fn, { p_dates: group });
+    if (error) return null;
+    const rows = (data ?? []) as (T & { on_date: string })[];
+    if (rows.length < API_MAX_ROWS) return rows;
+    // Cut off. One date over the limit can't be split, so leave it to the one-day reads.
+    if (group.length === 1) return null;
+    // Size the groups from the fullest date seen, and halve again if that was too hopeful
+    const perDate = Math.max(...countBy(rows, (r) => r.on_date).values());
+    const size = Math.max(1, Math.min(Math.ceil(group.length / 2), Math.floor((API_MAX_ROWS - 1) / perDate)));
+    const parts = await Promise.all(chunks(group, size).map(read));
+    return parts.some((p) => p === null) ? null : parts.flat() as (T & { on_date: string })[];
+  };
+  const rows = await read(unique);
+  if (!rows) return null;
+  const by = new Map<string, T[]>(unique.map((d) => [d, []]));
+  for (const r of rows) by.get(r.on_date)?.push(r);
   return dates.map((d) => by.get(d)!);
+}
+
+function countBy<T>(items: T[], key: (t: T) => string): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const t of items) out.set(key(t), (out.get(key(t)) ?? 0) + 1);
+  return out;
+}
+
+function chunks<T>(items: T[], size: number): T[][] {
+  return Array.from({ length: Math.ceil(items.length / size) }, (_, i) => items.slice(i * size, (i + 1) * size));
 }
 
 /** The day's rooms on each date, in the order of `dates`. Students share the per-day cache instead. */

@@ -47,6 +47,16 @@ describe("several dates in one call", () => {
     expect(rpc.mock.calls.map((c) => c[0])).toEqual(["get_day_schedule", "get_day_schedule"]);
   });
 
+  it("reads again in smaller groups when the answer reaches the API's 1000-row limit", async () => {
+    // 20 rooms × 8 slots = 160 rows a day; a week is 1,120 rows, and the API stops at 1,000
+    const week = ["2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11", "2026-12-12", "2026-12-13"];
+    const day = (d: string) => Array.from({ length: 160 }, (_, i) => ({ on_date: d, room_id: `R${i % 20}`, slot_id: Math.floor(i / 20) + 1 }));
+    rpc.mockImplementation(async (_fn: string, args: { p_dates: string[] }) => ({ data: args.p_dates.flatMap(day).slice(0, 1000), error: null }));
+    const out = await getDaySchedules(week);
+    expect(out.map((rows) => rows.length)).toEqual([160, 160, 160, 160, 160, 160, 160]);
+    expect(rpc.mock.calls.every((c) => c[1].p_dates.length * 160 < 1000 || c[1].p_dates.length === 7)).toBe(true);
+  });
+
   it("makes no call for a single date beyond the usual one", async () => {
     rpc.mockResolvedValue({ data: [], error: null });
     await getTimetables(["2026-11-24"]);

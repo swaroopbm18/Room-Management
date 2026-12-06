@@ -1,5 +1,5 @@
 import { isSee } from "./status";
-import { getRooms, getSlots } from "./data";
+import { allPages, getRooms, getSlots } from "./data";
 import { isLabRoom } from "./skillLab";
 import { createClient } from "./supabase/server";
 import type { AllotmentRow } from "./types";
@@ -93,7 +93,10 @@ export async function getReport(start: string, end: string, fromSlot: number, to
   const [slots, rooms, { data, error }, names, adminsRes] = await Promise.all([
     getSlots(),
     getRooms(),
-    supabase.rpc("get_change_report", { p_from: start, p_to: end }),
+    // A term's changes run past the API's row limit (a CIE week alone is hundreds of slots), so read them in pages
+    allPages<ReportRow>((from, to) =>
+      supabase.rpc("get_change_report", { p_from: start, p_to: end }).order("date").order("starts").order("room_id").order("slot_id").range(from, to) as unknown as PromiseLike<{ data: ReportRow[] | null; error: { message: string } | null }>,
+    ),
     getFacultyNames(),
     supabase.from("people").select("title, full_name").eq("role", "admin"),
   ]);
