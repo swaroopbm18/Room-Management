@@ -4,7 +4,7 @@ import PageHeader from "@/components/PageHeader";
 import PendingLink from "@/components/PendingLink";
 import { buildClassTimetable, classesOf, ordinal, type Cell } from "@/lib/classTimetable";
 import { classDay, LINE_STATE } from "@/lib/classDay";
-import { getDayOrders, getDaySchedule, getHolidays, getSlots } from "@/lib/data";
+import { getDayOrders, getDaySchedule, getHolidays, getSlots, getTimetableAll } from "@/lib/data";
 import { createClient } from "@/lib/supabase/server";
 import { DATE_RE, formatDate, isClosedSunday, nextWorkingDay, slotEnded, todayIST, WEEKDAY_NAMES } from "@/lib/time";
 import type { ScheduleRow } from "@/lib/types";
@@ -25,7 +25,7 @@ export default async function Today({ searchParams }: { searchParams: Promise<{ 
   const date = sp.date && DATE_RE.test(sp.date) && sp.date >= today ? sp.date : today;
   const supabase = await createClient();
   const [allRes, dayRes, schedule] = await Promise.all([
-    supabase.rpc("get_timetable_all", { p_date: date }),
+    getTimetableAll(supabase, date),
     supabase.rpc("get_timetable", { p_date: date }),
     isClosedSunday(date) || holidays.has(date) ? Promise.resolve([] as ScheduleRow[]) : getDaySchedule(date),
   ]);

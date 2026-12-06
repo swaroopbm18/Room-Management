@@ -19,6 +19,20 @@ export default async function RequestPage({
   const sp = await searchParams;
   const person = await requireStaff();
   const date = sp.date && DATE_RE.test(sp.date) ? sp.date : "";
+  // Opened from the menu with no slot picked: say how to pick one, rather than "This slot is not free"
+  if (!date || !sp.room || !sp.slot) {
+    return (
+      <div className="mx-auto max-w-2xl">
+        <div className="card p-8 text-center">
+          <h1 className="text-xl font-semibold">Request a room</h1>
+          <p className="muted mt-2 text-sm">
+            Pick a free slot first: open Free slots, or a room&apos;s week, and click a free cell. The request form opens for that room and time.
+          </p>
+          <Link href={`/free${date ? `?date=${date}` : ""}`} className="btn-primary mt-6">See free slots</Link>
+        </div>
+      </div>
+    );
+  }
   // Requests are for slots still to come. Records of past events are kept by admins (Allot a room),
   // and the database refuses a request for a slot that has ended either way.
   if (date && date < todayIST()) {

@@ -5,7 +5,7 @@ import PrintButton from "@/components/PrintButton";
 import PendingLink from "@/components/PendingLink";
 import { buildClassTimetable, ordinal, OTHER, type Cell } from "@/lib/classTimetable";
 import { getPerson } from "@/lib/auth";
-import { getFacultyStatus, getRooms, getSlots, getTimetablePdfs } from "@/lib/data";
+import { getFacultyStatus, getRooms, getSlots, getTimetablePdfs, getTimetableAll } from "@/lib/data";
 import { pdfForClass, pdfUrl } from "@/lib/timetablePdfs";
 import { IconFile } from "@/components/Icons";
 import { createClient } from "@/lib/supabase/server";
@@ -34,7 +34,7 @@ export default async function Classes({ searchParams }: { searchParams: Promise<
   const date = admin ? addDays(today, 1) : today;
   const [slots, ttRes, status, rooms, nameMap, pdfs] = await Promise.all([
     getSlots(),
-    supabase.rpc("get_timetable_all", { p_date: date }),
+    getTimetableAll(supabase, date),
     getFacultyStatus(today),
     admin ? getRooms() : Promise.resolve([]),
     admin ? getFacultyNames() : Promise.resolve(new Map<string, string>()),

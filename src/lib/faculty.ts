@@ -1,3 +1,4 @@
+import { getTimetableAll } from "./data";
 import { createClient } from "./supabase/server";
 import { displayName } from "./auth";
 import { addDays, todayIST } from "./time";
@@ -44,7 +45,7 @@ export async function getFacultyWeeks(): Promise<{ faculty: FacultyMember[]; wee
   const [peopleRes, dirRes, ttRes, dutyRes, clusterRes] = await Promise.all([
     supabase.from("people").select("*").not("initials", "is", null),
     supabase.from("faculty_directory").select("initials, title, full_name"),
-    supabase.rpc("get_timetable_all", { p_date: addDays(todayIST(), 1) }),
+    getTimetableAll(supabase, addDays(todayIST(), 1)),
     supabase.from("faculty_duties").select("initials, weekday, slot_id, activity"),
     supabase.from("faculty_clusters").select("initials, cluster"),
   ]);
@@ -89,7 +90,7 @@ export async function getFacultyWeeks(): Promise<{ faculty: FacultyMember[]; wee
 export async function getWeekFor(initials: string): Promise<Map<string, Busy[]>> {
   const supabase = await createClient();
   const [ttRes, dutyRes] = await Promise.all([
-    supabase.rpc("get_timetable_all", { p_date: addDays(todayIST(), 1) }),
+    getTimetableAll(supabase, addDays(todayIST(), 1)),
     supabase.from("faculty_duties").select("weekday, slot_id, activity").eq("initials", initials),
   ]);
   const week = new Map<string, Busy[]>();

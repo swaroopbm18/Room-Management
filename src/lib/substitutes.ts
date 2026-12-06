@@ -1,5 +1,5 @@
 import { sameStudents, sectionOf } from "./clashes";
-import { getFacultyStatuses, getTimetables } from "./data";
+import { getFacultyStatuses, getTimetables, getTimetableAll } from "./data";
 import { createClient } from "./supabase/server";
 import { addDays, todayIST } from "./time";
 
@@ -23,7 +23,7 @@ export async function findSubstitutes(classes: { room_id: string; date: string; 
   const [statuses, timetables, all] = await Promise.all([
     getFacultyStatuses(dates),
     getTimetables(dates),
-    supabase.rpc("get_timetable_all", { p_date: addDays(todayIST(), 1) }),
+    getTimetableAll(supabase, addDays(todayIST(), 1)),
   ]);
   // Who teaches what in the regular week
   const teaches = new Map<string, Set<string>>();

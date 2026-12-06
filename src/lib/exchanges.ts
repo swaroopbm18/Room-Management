@@ -1,5 +1,5 @@
 import { sameStudents, sectionOf } from "./clashes";
-import { getFacultyStatus } from "./data";
+import { getFacultyStatus, getTimetableAll } from "./data";
 import { createClient } from "./supabase/server";
 import { addDays, slotStarted, todayIST } from "./time";
 import type { Slot } from "./types";
@@ -117,7 +117,7 @@ export async function exchangeCandidates(date: string, slotIds: number[], subjec
   const supabase = await createClient();
   const [status, all, signed] = await Promise.all([
     getFacultyStatus(date),
-    supabase.rpc("get_timetable_all", { p_date: addDays(todayIST(), 1) }),
+    getTimetableAll(supabase, addDays(todayIST(), 1)),
     supabase.rpc("signed_up_initials"),
   ]);
   const section = sectionOf(subject);
