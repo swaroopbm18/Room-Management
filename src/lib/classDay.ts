@@ -25,13 +25,34 @@ export const LINE_STATE: Record<ClassLine["state"], { label: string; cls: string
   exam: { label: "CIE / SEE", cls: "bg-ink text-white dark:bg-white dark:text-black" },
 };
 
-/** "CIE" or "SEE" when a class line is cancelled for an exam or its room is taken by one, else null. */
-function examOf(l: ClassLine, status: string | undefined, title: string | null | undefined): "CIE" | "SEE" | null {
+/** "CIE" or "SEE" when a class line is cancelled for an exam, else null. */
+function examOf(l: ClassLine): "CIE" | "SEE" | null {
   // A CIE day's drop reads "Class dropped: Cancelled for CIE: SEE Maths, semester 5"
   const m = l.state === "cancelled" ? /^(?:Class dropped: )?Cancelled for (CIE|SEE)\b:?\s*(.*)$/.exec(l.note ?? "") : null;
-  if (m) return m[1] === "SEE" || /^SEE\b/i.test(m[2]) ? "SEE" : "CIE";
-  if (l.state === "taken" && status === "cie") return /^SEE\b/i.test((title ?? "").trim()) ? "SEE" : "CIE";
-  return null;
+  return m ? (m[1] === "SEE" || /^SEE\b/i.test(m[2]) ? "SEE" : "CIE") : null;
+}
+
+/** "SEE" when an exam booking's title starts with SEE, else "CIE". */
+const examKind = (title: string | null | undefined): "CIE" | "SEE" => (/^SEE\b/i.test((title ?? "").trim()) ? "SEE" : "CIE");
+
+/**
+ * The semesters whose classes are cancelled for a CIE or SEE on a day, from the day's drops
+ * ("Class dropped: Cancelled for SEE: SEE, semester 3, 5"), each with the exam. An exam that only
+ * takes a room (for another semester or programme) cancels no one's classes: the class in that room
+ * is waiting to be moved.
+ */
+export function examSemesters(schedule: ScheduleRow[]): Map<string, "CIE" | "SEE"> {
+  const out = new Map<string, "CIE" | "SEE">();
+  for (const r of schedule) {
+    if (r.status !== "free") continue;
+    const m = /^(?:Class dropped: )?Cancelled for (CIE|SEE)\b:?\s*(.*)$/.exec(r.reason ?? "");
+    if (!m) continue;
+    const kind = m[1] === "SEE" || /^SEE\b/i.test(m[2]) ? "SEE" : "CIE";
+    const named = /semester ([\d, ]+)$/.exec(m[2])?.[1].split(/[, ]+/).filter(Boolean) ?? [];
+    const own = classesOf(r.original_subject ?? r.subject ?? "").map((k) => k[0]);
+    for (const x of [...named, ...own]) out.set(x, kind);
+  }
+  return out;
 }
 
 /** The room a class was moved from for a skill lab ("Moved from MEL-LAB-02, 8:00 AM – 9:50 AM for Skill Lab"), else null. */
@@ -68,6 +89,12 @@ export function classDay(chosen: string | undefined, dayCells: DayCell[], schedu
   const rowAt = new Map(schedule.map((r) => [`${r.room_id}|${r.slot_id}`, r]));
   const order = new Map(slots.map((s, i) => [s.id, i]));
   const lines: ClassLine[] = [];
+  const off = examSemesters(schedule);
+  /** The exam a class's semester is off for that day, if every section of it is. */
+  const offFor = (subject: string | null | undefined) => {
+    const sems = [...new Set(classesOf(subject ?? "").map((k) => k[0]))];
+    return sems.length && sems.every((x) => off.has(x)) ? off.get(sems[0])! : null;
+  };
   for (const c of dayCells.filter((c) => !c.is_department && forClass(c.subject, chosen))) {
     const r = rowAt.get(`${c.room_id}|${c.slot_id}`);
     if (!r) continue;
@@ -86,7 +113,7 @@ export function classDay(chosen: string | undefined, dayCells: DayCell[], schedu
         : state === "cancelled"
         ? (r.reason ?? undefined)
         : state === "taken"
-          ? `${r.subject ?? "Booked"}${r.status === "cie" ? " (CIE)" : ""}`
+          ? `${r.subject ?? "Booked"}${r.status === "cie" ? ` (${examKind(r.subject)})` : ""}`
           : state === "changed"
             ? `${r.subject !== c.subject ? `In place of ${c.subject}${r.original_faculty ? ` (${r.original_faculty})` : ""}` : `Taken by another faculty member${r.original_faculty ? ` in place of ${r.original_faculty}` : ""}`}${r.reason?.startsWith("Class exchange:") ? " · class exchange" : ""}`
             : undefined;
@@ -104,9 +131,12 @@ export function classDay(chosen: string | undefined, dayCells: DayCell[], schedu
         line.note = `Moved to ${first.room_id} at ${first.slot_label.split(" – ")[0]}`;
       }
     }
-    // A class cancelled for a CIE or SEE (or whose room the exam takes) is not listed on its own:
-    // the class reads as one line, "CIE: classes cancelled"
-    const exam = examOf(line, r.status, r.subject);
+    // A class cancelled for a CIE or SEE is not listed on its own: the class reads as one line,
+    // "CIE: classes cancelled". So does one whose room an exam takes, or that was moved, when its
+    // semester is off for an exam that day. A room taken by an exam for another semester or
+    // programme cancels nothing: the class stays "Room taken" (or "Moved") until it is moved.
+    const semOff = offFor(c.subject);
+    const exam = line.state === "cancelled" ? examOf(line) : (line.state === "taken" || line.state === "extra") && semOff ? semOff : null;
     if (exam) {
       const who = chosen && chosen !== ALL_CLASSES ? (chosen.length === 1 ? `Semester ${chosen}` : chosen) : `Semester ${[...new Set(classesOf(c.subject).map((k) => k[0]))].join(", ")}`;
       line.subject = who;
@@ -119,6 +149,8 @@ export function classDay(chosen: string | undefined, dayCells: DayCell[], schedu
   // Class bookings for this class in another room or slot
   for (const r of schedule.filter((r) => r.status === "booked" && forClass(r.subject, chosen))) {
     if (lines.some((l) => l.room === r.room_id && l.slotIds.includes(r.slot_id))) continue;
+    // A class moved to another time is not held when its semester is off for an exam: its exam line is enough
+    if (movedFromRoom(r.reason) && offFor(r.subject)) continue;
     lines.push({ slotIds: [r.slot_id], subject: r.subject!, room: r.room_id, who: r.faculty_name, state: "extra", note: movedFromRoom(r.reason) ? r.reason!.replace(/ for .*$/, "") : undefined });
   }
   lines.sort((a, b) => (order.get(a.slotIds[0]) ?? 0) - (order.get(b.slotIds[0]) ?? 0) || a.subject.localeCompare(b.subject));
