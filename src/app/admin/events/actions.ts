@@ -24,7 +24,12 @@ function goTo(form: FormData) {
   };
 }
 
-const needs0042 = (e: { code?: string; message: string }) => e.code === "PGRST202" || e.message.includes("admin_change_event");
+/**
+ * Only a function the database doesn't have (PGRST202) means an update is missing. Any other error
+ * is shown as it is, so that it isn't mistaken for a missing update.
+ */
+const missingFn = (e: { code?: string; message: string }) => e.code === "PGRST202" || /could not find the function/i.test(e.message);
+const needs0042 = missingFn;
 
 /** The event's days from the form, and every slot it changed on them (and classes moved for it in the two weeks after). */
 async function placesOf(form: FormData, go: (k: "msg" | "error", v: string) => never) {
@@ -146,7 +151,7 @@ export async function addSectionsToEvent(form: FormData) {
     const { data, error } = await supabase.rpc("admin_add_sections", { p_date: day.date, p_slots: t.slots, p_title: title, p_new_title: newTitle, p_releases: releases });
     if (error) {
       refreshPages();
-      go("error", error.code === "PGRST202" || error.message.includes("admin_add_sections") ? "Adding sections needs database update 0038. Run it in the Supabase SQL Editor." : `${shortDay(day.date)}: ${error.message}`);
+      go("error", missingFn(error) ? "Adding sections needs database update 0038. Run it in the Supabase SQL Editor." : `${shortDay(day.date)}: ${error.message}`);
     }
     released += (data as { released?: number } | null)?.released ?? 0;
   }
