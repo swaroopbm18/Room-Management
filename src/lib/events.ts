@@ -128,3 +128,37 @@ export function eventPlaces(title: string, eventDates: string[], days: Day[], re
   }
   return [...out.values()];
 }
+
+type Place = { room: string; date: string; slots: number[] };
+
+/**
+ * For taking sections off an event: its own bookings on its days (to rename), and the classes of
+ * the removed sections released for it ("3B at Skill Lab", to give back). The database skips
+ * slots that have already started.
+ */
+export function sectionRemovalPlaces(title: string, reason: string | null | undefined, eventDates: string[], days: Day[], removed: string[]) {
+  const label = eventLabel(title);
+  const on = new Set(eventDates);
+  const released = new Set(removed.map((k) => `${k} at ${label}`));
+  const own = new Map<string, Place>();
+  const back = new Map<string, Place>();
+  const add = (to: Map<string, Place>, room: string, date: string, slot: number) => {
+    const p = to.get(`${date}|${room}`) ?? { room, date, slots: [] };
+    if (!p.slots.includes(slot)) p.slots.push(slot);
+    to.set(`${date}|${room}`, p);
+  };
+  for (const d of days) {
+    if (!on.has(d.date)) continue;
+    for (const r of d.schedule) {
+      if (
+        r.subject === title &&
+        ["booked", "event", "event_request", "cie"].includes(r.status) &&
+        !movedFromRoom(r.reason) &&
+        (reason === undefined || (r.reason ?? "").trim() === (reason ?? "").trim())
+      )
+        add(own, r.room_id, d.date, r.slot_id);
+      if (r.status === "free" && released.has(r.reason ?? "")) add(back, r.room_id, d.date, r.slot_id);
+    }
+  }
+  return { own: [...own.values()], released: [...back.values()] };
+}

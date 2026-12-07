@@ -3,7 +3,7 @@
 import { redirect } from "next/navigation";
 import { bySection, makeSectionsOf, releasesFor, shortDay, takersOn } from "@/lib/affected";
 import { getSlots } from "@/lib/data";
-import { eventLabel, eventPlaces } from "@/lib/events";
+import { eventLabel, eventPlaces, sectionRemovalPlaces } from "@/lib/events";
 import { skillLabTitle } from "@/lib/skillLab";
 import { createClient } from "@/lib/supabase/server";
 import { DATE_RE, slotStarted } from "@/lib/time";
@@ -81,20 +81,56 @@ export async function cancelEvent(form: FormData) {
 }
 
 /**
- * Add sections to an event or skill lab on all its days: its name gets the sections, so their classes
- * whose room it took are no longer affected, and their own classes in its times are released.
+ * Change the sections attending an event or skill lab on all its days. Sections ticked are added:
+ * its name gets them, so their classes whose room it took are no longer affected, and their own
+ * classes in its times are released. Sections unticked are taken off: their classes released for
+ * it are given back, and its name drops them.
  */
 export async function addSectionsToEvent(form: FormData) {
   const go = goTo(form);
-  const title = s(form, "title");
+  let title = s(form, "title");
   const dates = s(form, "dates").split(",").filter((d) => DATE_RE.test(d)).sort();
-  const added = [...new Set(form.getAll("section").map((x) => String(x).trim().toUpperCase()).filter((x) => /^\d[A-Z]$/.test(x)))];
+  const section = (x: unknown) => String(x).trim().toUpperCase();
+  const ticked = [...new Set(form.getAll("section").map(section).filter((x) => /^\d[A-Z]$/.test(x)))];
   if (!title || !dates.length) go("error", "Something was missing; refresh the page and try again.");
-  if (!added.length) go("error", "Tick the sections to add.");
-  const known = s(form, "known").split(",").filter((x) => /^\d[A-Z]$/.test(x));
+  // Sections in its name can be unticked; ones named only in its description can't
+  const inName = s(form, "inName").split(",").filter((x) => /^\d[A-Z]$/.test(x));
+  const removed = inName.filter((k) => !ticked.includes(k));
+  const known = s(form, "known").split(",").filter((x) => /^\d[A-Z]$/.test(x) && !removed.includes(x));
+  const added = ticked.filter((k) => !known.includes(k));
+  if (!added.length && !removed.length) go("error", "Tick the sections to add, or untick the ones to take off.");
+  const supabase = await createClient();
+
+  let given = 0;
+  if (removed.length) {
+    const reason = s(form, "match");
+    const { days } = await loadDays(dates);
+    const { own, released } = sectionRemovalPlaces(title, form.has("match") ? reason : undefined, dates, days, removed);
+    if (!own.length) go("error", `"${title}" was not found on its days; refresh the page.`);
+    if (released.length) {
+      const { data, error } = await supabase.rpc("admin_change_event", { p_places: released, p_title: title, p_new_title: null, p_reason: null, p_cancel: true });
+      if (error) {
+        refreshPages();
+        go("error", needs0042(error) ? "Taking sections off needs database update 0042. Run it in the Supabase SQL Editor." : error.message);
+      }
+      given = Number(data ?? 0);
+    }
+    const left = inName.filter((k) => !removed.includes(k));
+    const renamed = skillLabTitle(eventLabel(title), left);
+    const { error } = await supabase.rpc("admin_change_event", { p_places: own, p_title: title, p_new_title: renamed, p_reason: reason.length >= 5 ? reason : "Event", p_cancel: false });
+    if (error) {
+      refreshPages();
+      go("error", needs0042(error) ? "Taking sections off needs database update 0042. Run it in the Supabase SQL Editor." : error.message);
+    }
+    title = renamed;
+  }
+  if (!added.length) {
+    refreshPages();
+    go("msg", `Took ${removed.join(", ")} off: now "${title}". ${given} ${given === 1 ? "class slot" : "class slots"} of theirs ${given === 1 ? "is" : "are"} back.`);
+  }
+
   const [{ days, semesterSections }, slots] = await Promise.all([loadDays(dates), getSlots()]);
   const sectionsOf = makeSectionsOf(semesterSections);
-  const supabase = await createClient();
   let released = 0;
   let newTitle = title;
   for (const day of days) {
@@ -116,5 +152,6 @@ export async function addSectionsToEvent(form: FormData) {
   }
   refreshPages();
   if (newTitle === title) go("error", "Those sections are already in it.");
-  go("msg", `Added ${added.join(", ")}: now "${newTitle}". Released ${released} ${released === 1 ? "class slot" : "class slots"} of theirs, so those rooms are free.`);
+  const off = removed.length ? ` Took ${removed.join(", ")} off; ${given} of their class slots are back.` : "";
+  go("msg", `Added ${added.join(", ")}: now "${newTitle}". Released ${released} ${released === 1 ? "class slot" : "class slots"} of theirs, so those rooms are free.${off}`);
 }

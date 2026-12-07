@@ -5,6 +5,7 @@ import SubmitButton from "@/components/SubmitButton";
 import { bySection, shortDay, slotRange } from "@/lib/affected";
 import { getClassSemesters, getSlots, getUpcomingBookings } from "@/lib/data";
 import { EVENT_KIND_LABEL, eventKey, groupEvents, type EventKind, type UpcomingEvent } from "@/lib/events";
+import { classesOf } from "@/lib/classTimetable";
 import { addDays, todayIST } from "@/lib/time";
 import type { Slot } from "@/lib/types";
 import AreaTabs from "../AreaTabs";
@@ -82,6 +83,8 @@ export default async function UpcomingEvents({ searchParams }: { searchParams: P
 function EventCard({ e, slots, affected, allSections, back }: { e: UpcomingEvent; slots: Slot[]; affected: number; allSections: string[]; back: string }) {
   const dates = e.days.map((d) => d.date);
   const forSections = e.kind === "event" || e.kind === "skill_lab" || e.kind === "event_request";
+  // Sections in its name can be taken off; ones named only in its description stay
+  const inName = classesOf(e.title).filter((x) => x.length > 1);
   const id = `${e.kind}-${e.title}-${e.reason ?? ""}`.replace(/[^\w-]/g, "_");
   const hidden = (
     <>
@@ -157,11 +160,14 @@ function EventCard({ e, slots, affected, allSections, back }: { e: UpcomingEvent
 
         {forSections && (
           <details className="w-full rounded-lg border border-brand-100 p-3 dark:border-brand-900">
-            <summary className="cursor-pointer text-sm font-medium">Add sections attending</summary>
+            <summary className="cursor-pointer text-sm font-medium">Sections attending</summary>
             <form action={addSectionsToEvent} className="mt-3 space-y-3">
               {hidden}
               <input type="hidden" name="known" value={e.sections.join(",")} />
-              <p className="muted text-xs">Their own classes in its times are released, and their classes whose room it took are no longer affected.</p>
+              <input type="hidden" name="inName" value={inName.join(",")} />
+              <p className="muted text-xs">
+                Tick a section to add it: its own classes in its times are released, and its classes whose room it took are no longer affected. Untick one to take it off: its classes released for this go back to how they were.
+              </p>
               <div className="flex flex-wrap gap-x-4 gap-y-2">
                 {allSections.map((k) => (
                   <label key={k} className="flex items-center gap-1.5 text-sm">
@@ -170,7 +176,8 @@ function EventCard({ e, slots, affected, allSections, back }: { e: UpcomingEvent
                       name="section"
                       value={k}
                       defaultChecked={e.sections.includes(k)}
-                      disabled={e.sections.includes(k)}
+                      disabled={e.sections.includes(k) && !inName.includes(k)}
+                      title={e.sections.includes(k) && !inName.includes(k) ? "Named in its description: change the description to take it off" : undefined}
                       className="h-4 w-4 accent-brand-600"
                     />
                     {k}
@@ -180,11 +187,11 @@ function EventCard({ e, slots, affected, allSections, back }: { e: UpcomingEvent
               <div className="flex justify-end">
                 <SubmitButton
                   className="btn-secondary py-1.5 text-sm"
-                  pendingText="Adding…"
-                  confirm={`Add the ticked sections to ${e.label} and release their classes in its times?`}
-                  confirmLabel="Yes, add them"
+                  pendingText="Saving…"
+                  confirm={`Change the sections attending ${e.label}? Sections added have their classes in its times released; sections taken off get them back.`}
+                  confirmLabel="Yes, save"
                 >
-                  Add sections
+                  Save sections
                 </SubmitButton>
               </div>
             </form>
