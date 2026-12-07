@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Day } from "../affected";
-import { eventPlaces, groupEvents } from "../events";
+import { eventPlaces, groupEvents, sectionRemovalPlaces } from "../events";
 import type { ScheduleRow, Slot, UpcomingRow } from "../types";
 
 // Two different events both named "Event" on the same day (as on 9 Dec 2026)
@@ -49,5 +49,31 @@ describe("eventPlaces", () => {
 
   it("without one, takes every booking with the name (as before)", () => {
     expect(eventPlaces("Event", ["2026-12-09"], days).map((p) => p.room)).toEqual(["MBA-CR01", "MEL-SH", "MEL-CR-01"]);
+  });
+});
+
+describe("sectionRemovalPlaces", () => {
+  const row = (room_id: string, slot_id: number, status: ScheduleRow["status"], subject: string | null, reason: string | null) =>
+    ({ room_id, slot_id, status, subject, reason }) as ScheduleRow;
+  const title = "Skill Lab - 3B/3D";
+  const days = [
+    {
+      date: "2026-12-09",
+      schedule: [
+        row("MEL-LAB-01", 1, "event", title, "Hands-on session"),
+        row("MEL-LAB-01", 2, "event", title, "Hands-on session"),
+        row("MEL-CR-03", 1, "free", null, "3B at Skill Lab"),
+        row("MEL-CR-04", 1, "free", null, "3D at Skill Lab"),
+        row("MEL-CR-05", 1, "free", null, "3B at Other Lab"),
+      ],
+    },
+    { date: "2026-12-10", schedule: [row("MEL-CR-03", 1, "free", null, "3B at Skill Lab")] },
+  ] as unknown as Day[];
+
+  it("finds its own rooms to rename and only the removed sections' released classes on its days", () => {
+    expect(sectionRemovalPlaces(title, "Hands-on session", ["2026-12-09"], days, ["3B"])).toEqual({
+      own: [{ room: "MEL-LAB-01", date: "2026-12-09", slots: [1, 2] }],
+      released: [{ room: "MEL-CR-03", date: "2026-12-09", slots: [1] }],
+    });
   });
 });
