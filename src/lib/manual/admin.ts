@@ -156,7 +156,7 @@ export const PARTS: ManualPart[] = [
           "If any class lost its room, Classes affected opens on those days, so you can move them straight away.",
         ],
         tips: [
-          "Students and faculty see one line for a class on a CIE or SEE day (\"CIE: classes cancelled\"), not every cancelled class. The report lists the CIE or SEE itself.",
+          "Students and faculty see one line for a class on a CIE or SEE day (\"CIE: classes cancelled\"), not every cancelled class. The report lists the CIE or SEE itself. A class of a semester you did not tick whose room the exam takes is not cancelled: it shows as \"Room taken\" until you move it from Classes affected.",
           "To bring one class back, restore its slot from Allot / free rooms. To undo the whole event, cancel it from Upcoming events.",
           "Sundays (other than make-up days) and holidays are skipped. Classes that have already started are left alone.",
         ],
