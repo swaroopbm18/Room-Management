@@ -4,7 +4,7 @@ import PendingLink from "@/components/PendingLink";
 import SubmitButton from "@/components/SubmitButton";
 import { bySection, shortDay, slotRange } from "@/lib/affected";
 import { getClassSemesters, getSlots, getUpcomingBookings } from "@/lib/data";
-import { EVENT_KIND_LABEL, groupEvents, type EventKind, type UpcomingEvent } from "@/lib/events";
+import { EVENT_KIND_LABEL, eventKey, groupEvents, type EventKind, type UpcomingEvent } from "@/lib/events";
 import { addDays, todayIST } from "@/lib/time";
 import type { Slot } from "@/lib/types";
 import AreaTabs from "../AreaTabs";
@@ -71,7 +71,7 @@ export default async function UpcomingEvents({ searchParams }: { searchParams: P
       ) : (
         <div className="grid gap-4 lg:grid-cols-2">
           {events.map((e) => (
-            <EventCard key={`${e.kind}|${e.title}`} e={e} slots={slots} affected={count.get(e.title) ?? 0} allSections={allSections} back={back} />
+            <EventCard key={eventKey(e.kind, e.title, e.reason)} e={e} slots={slots} affected={count.get(e.title) ?? 0} allSections={allSections} back={back} />
           ))}
         </div>
       )}
@@ -82,12 +82,13 @@ export default async function UpcomingEvents({ searchParams }: { searchParams: P
 function EventCard({ e, slots, affected, allSections, back }: { e: UpcomingEvent; slots: Slot[]; affected: number; allSections: string[]; back: string }) {
   const dates = e.days.map((d) => d.date);
   const forSections = e.kind === "event" || e.kind === "skill_lab" || e.kind === "event_request";
-  const id = `${e.kind}-${e.title}`.replace(/[^\w-]/g, "_");
+  const id = `${e.kind}-${e.title}-${e.reason ?? ""}`.replace(/[^\w-]/g, "_");
   const hidden = (
     <>
       <input type="hidden" name="back" value={back} />
       <input type="hidden" name="title" value={e.title} />
       <input type="hidden" name="dates" value={dates.join(",")} />
+      <input type="hidden" name="match" value={(e.reason ?? "").trim()} />
     </>
   );
   return (
