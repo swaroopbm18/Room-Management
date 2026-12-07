@@ -50,14 +50,21 @@ function kindOf(r: UpcomingRow): EventKind | null {
   return null;
 }
 
-/** The events in upcoming bookings, soonest first; back-to-back slots of a room are one run. */
+/** What tells one event from another: its kind, name and description. */
+export const eventKey = (kind: EventKind, title: string, reason: string | null) => `${kind}|${title}|${(reason ?? "").trim()}`;
+
+/**
+ * The events in upcoming bookings, soonest first; back-to-back slots of a room are one run. Two
+ * events with the same name ("Event") but different descriptions are different events, so each
+ * gets its own card instead of the second hiding inside the first.
+ */
 export function groupEvents(rows: UpcomingRow[], slots: Slot[]): UpcomingEvent[] {
   const order = new Map(slots.map((s, i) => [s.id, i]));
   const by = new Map<string, UpcomingEvent>();
   for (const r of rows) {
     const kind = kindOf(r);
     if (!kind || !r.title || movedFromRoom(r.reason)) continue;
-    const k = `${kind}|${r.title}`;
+    const k = eventKey(kind, r.title, r.reason);
     const e = by.get(k) ?? { title: r.title, label: eventLabel(r.title), kind, sections: sectionsOf(r.title, r.reason, kind), faculty: r.faculty_name, reason: r.reason, days: [] };
     let day = e.days.find((d) => d.date === r.date);
     if (!day) {
@@ -86,8 +93,12 @@ export function groupEvents(rows: UpcomingRow[], slots: Slot[]): UpcomingEvent[]
  * classes released for it ("3B at Skill Lab"), the classes cancelled for it (a CIE or SEE) and the
  * classes moved for it, the same day or a later one. The database changes only the slots whose
  * latest change is still the event's.
+ *
+ * With `reason` (its description), only the bookings with that description are its own, and only
+ * classes moved out of its own rooms were moved for it: another event with the same name on the
+ * same day is left alone.
  */
-export function eventPlaces(title: string, eventDates: string[], days: Day[]) {
+export function eventPlaces(title: string, eventDates: string[], days: Day[], reason?: string | null) {
   const label = eventLabel(title);
   const on = new Set(eventDates);
   const out = new Map<string, { room: string; date: string; slots: number[] }>();
@@ -97,14 +108,18 @@ export function eventPlaces(title: string, eventDates: string[], days: Day[]) {
     if (!p.slots.includes(slot)) p.slots.push(slot);
     out.set(k, p);
   };
+  const own = (r: Day["schedule"][number], date: string) =>
+    on.has(date) && r.subject === title && ["booked", "event", "event_request", "cie"].includes(r.status) && !movedFromRoom(r.reason) && (reason === undefined || (r.reason ?? "").trim() === (reason ?? "").trim());
+  const ownRooms = new Set(days.flatMap((d) => d.schedule.filter((r) => own(r, d.date)).map((r) => r.room_id)));
   for (const d of days) {
     for (const r of d.schedule) {
       const reason = r.reason ?? "";
       if (on.has(d.date)) {
-        if (r.subject === title && ["booked", "event", "event_request", "cie"].includes(r.status) && !movedFromRoom(reason)) add(r.room_id, d.date, r.slot_id);
+        if (own(r, d.date)) add(r.room_id, d.date, r.slot_id);
         if (r.status === "free" && (reason.endsWith(` at ${label}`) || reason.startsWith(`Class dropped: Cancelled for CIE: ${title}, semester `) || reason.startsWith(`Class dropped: Cancelled for SEE: ${title}, semester `))) add(r.room_id, d.date, r.slot_id);
       }
-      if (r.status === "booked" && movedFromRoom(reason) && reason.endsWith(` for ${label}`)) {
+      const from = movedFromRoom(reason);
+      if (r.status === "booked" && from && reason.endsWith(` for ${label}`) && (ownRooms.size === 0 || ownRooms.has(from))) {
         // Moved the same day ("Moved from MEL-LAB-02 for …") or from one of the event's days ("Moved from MEL-LAB-02, Tue 24 Nov, …")
         const otherDay = /, [A-Z][a-z]{2}, \d{1,2} [A-Z][a-z]{2}, /.test(reason);
         if (otherDay ? eventDates.some((x) => reason.includes(`, ${shortDay(x)}, `)) : on.has(d.date)) add(r.room_id, d.date, r.slot_id);

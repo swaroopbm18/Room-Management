@@ -34,7 +34,9 @@ async function placesOf(form: FormData, go: (k: "msg" | "error", v: string) => n
   // Classes moved for it may be on a later day
   const after = await workingDays(dates[dates.length - 1], 15);
   const { days } = await loadDays([...new Set([...dates, ...after])].sort());
-  return { title, dates, places: eventPlaces(title, dates, days) };
+  // Its description as the page showed it: another event with the same name is not touched
+  const match = form.has("match") ? s(form, "match") : undefined;
+  return { title, dates, places: eventPlaces(title, dates, days, match) };
 }
 
 /**
